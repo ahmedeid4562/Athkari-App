@@ -42,4 +42,42 @@ class DailyProgressService {
 
     return (prefs.getStringList(_completedKey) ?? []).length;
   }
+
+  Future<Set<int>> getCompletedIds(String categoryId) async {
+    await _checkNewDay();
+
+    final prefs = await SharedPreferences.getInstance();
+    final completed = prefs.getStringList(_completedKey) ?? [];
+
+    final result = <int>{};
+
+    for (final item in completed) {
+      final parts = item.split(':');
+
+      if (parts.length != 2 || parts[0] != categoryId) {
+        continue;
+      }
+
+      final id = int.tryParse(parts[1]);
+
+      if (id != null) {
+        result.add(id);
+      }
+    }
+
+    return result;
+  }
+
+  Future<void> resetCategoryProgress(String categoryId) async {
+    await _checkNewDay();
+
+    final prefs = await SharedPreferences.getInstance();
+    final completed = prefs.getStringList(_completedKey) ?? [];
+
+    completed.removeWhere((item) {
+      return item.startsWith('$categoryId:');
+    });
+
+    await prefs.setStringList(_completedKey, completed);
+  }
 }

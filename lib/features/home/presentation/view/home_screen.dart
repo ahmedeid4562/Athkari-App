@@ -22,25 +22,98 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+// ✅ WidgetsBindingObserver: عشان نحدّث الإنجاز اليومي لما المستخدم يرجع للتطبيق
+// (مثلًا لو التطبيق فضل مفتوح لليوم اللي بعده، العداد يتصفّر صح).
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final DailyProgressService _progressService = DailyProgressService();
 
+  // TODO: الأفضل الرقم ده ييجي من الداتا نفسها بدل ما يكون ثابت
+  static const int _totalAzkar = 77;
+
   int _completedToday = 0;
+
+  // ✅ القائمة بقت ثابتة (مش بتتبني من جديد مع كل build)،
+  // وكل قسم شايل الشاشة بتاعته بدل الـ switch على العنوان.
+  static final List<_CategoryItem> _categories = [
+    _CategoryItem(
+      title: 'القرآن الكريم',
+      subtitle: 'اقرأ آيات الله وتدبرها',
+      imagePath: 'assets/images/home/quran.jpg',
+      color: const Color(0xFF176B55),
+      icon: Icons.menu_book_rounded,
+      builder: (_) => const QuranSurahScreen(),
+    ),
+    _CategoryItem(
+      title: 'أذكار الصباح والمساء',
+      subtitle: 'حصّن يومك بذكر الله',
+      imagePath: 'assets/images/home/azkar.jpg',
+      color: const Color(0xFF176B55),
+      icon: Icons.wb_twilight_rounded,
+      builder: (_) => const AzkarScreen(),
+    ),
+    _CategoryItem(
+      title: 'السبحة الإلكترونية',
+      subtitle: 'سبّح واستغفر',
+      imagePath: 'assets/images/home/tasbeeh.jpg',
+      color: const Color(0xFFC49A45),
+      icon: Icons.circle_outlined,
+      builder: (_) => const TasbeehScreen(),
+    ),
+    _CategoryItem(
+      title: 'دعاء اليوم',
+      subtitle: 'دعاء يرافق يومك',
+      imagePath: 'assets/images/home/dua.jpg',
+      color: const Color(0xFF6486B5),
+      icon: Icons.volunteer_activism_rounded,
+      builder: (_) => const DailyDuaScreen(),
+    ),
+    _CategoryItem(
+      title: 'الأذكار المفضلة',
+      subtitle: 'أذكارك المحفوظة',
+      imagePath: 'assets/images/home/favorites.jpg',
+      color: const Color(0xFFBB6C78),
+      icon: Icons.favorite_rounded,
+      builder: (_) => const FavoritesScreen(),
+    ),
+    _CategoryItem(
+      title: 'التذكيرات',
+      subtitle: 'نظّم مواعيد أذكارك',
+      imagePath: 'assets/images/home/reminders.jpg',
+      color: const Color(0xFF176B55),
+      icon: Icons.notifications_active_rounded,
+      builder: (_) => const RemindersScreen(),
+    ),
+  ];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadDailyProgress();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadDailyProgress();
+    }
+  }
+
   Future<void> _loadDailyProgress() async {
-    final count = await _progressService.getCompletedCount();
-
-    if (!mounted) return;
-
-    setState(() {
-      _completedToday = count;
-    });
+    try {
+      final count = await _progressService.getCompletedCount();
+      if (!mounted) return;
+      setState(() => _completedToday = count);
+    } catch (e) {
+      // ✅ لو التخزين فشل، الشاشة ما تقعش
+      debugPrint('Daily progress error: $e');
+    }
   }
 
   @override
@@ -60,7 +133,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   delegate: SliverChildListDelegate([
                     _buildHeader(context),
                     const SizedBox(height: 25),
-                    _buildDailyVerse(context),
+                    _buildDailyVerse(),
                     const SizedBox(height: 20),
                     _buildProgressCard(context),
                     const SizedBox(height: 28),
@@ -70,7 +143,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       'اختر القسم الذي تريد البدء به',
                     ),
                     const SizedBox(height: 17),
-                    _buildCategories(context),
+                    _buildCategories(),
                     const SizedBox(height: 25),
                     _buildDailyReminder(context),
                     const SizedBox(height: 22),
@@ -149,10 +222,13 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildDailyVerse(BuildContext context) {
+  // 🐞 كانت الدواير الزخرفية بتتقص بخط مستقيم جوه الكارت، لأن الـ Stack
+  // كان جوه الـ padding فبيقص على حدوده هو مش حدود الكارت.
+  // دلوقتي الكارت نفسه بيقص (clipBehavior) والـ padding جوه الـ Stack.
+  Widget _buildDailyVerse() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(22),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(25),
         gradient: const LinearGradient(
@@ -165,44 +241,50 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Positioned(top: -25, left: -20, child: _decorationCircle(110)),
           Positioned(bottom: -45, right: -20, child: _decorationCircle(130)),
-          Column(
-            children: [
-              const Icon(
-                Icons.auto_awesome_rounded,
-                color: AppColors.lightGold,
-                size: 29,
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                '﴿ فَاذْكُرُونِي أَذْكُرْكُمْ ﴾',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 23,
-                  fontWeight: FontWeight.bold,
-                  height: 1.8,
+          Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              children: [
+                const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: AppColors.lightGold,
+                  size: 29,
                 ),
-              ),
-              const SizedBox(height: 9),
-              Text(
-                'سورة البقرة - الآية 152',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.8),
-                  fontSize: 13,
+                const SizedBox(height: 16),
+                const Text(
+                  '﴿ فَاذْكُرُونِي أَذْكُرْكُمْ ﴾',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 23,
+                    fontWeight: FontWeight.bold,
+                    height: 1.8,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              Container(height: 1, color: Colors.white.withValues(alpha: 0.2)),
-              const SizedBox(height: 15),
-              const Text(
-                'اجعل لسانك رطبًا بذكر الله',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
+                const SizedBox(height: 9),
+                Text(
+                  'سورة البقرة - الآية 152',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.8),
+                    fontSize: 13,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 18),
+                Container(
+                  height: 1,
+                  color: Colors.white.withValues(alpha: 0.2),
+                ),
+                const SizedBox(height: 15),
+                const Text(
+                  'اجعل لسانك رطبًا بذكر الله',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -225,9 +307,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildProgressCard(BuildContext context) {
     final theme = Theme.of(context);
-    const totalAzkar = 77;
-
-    final progress = (_completedToday / totalAzkar).clamp(0.0, 1.0);
+    final progress = (_completedToday / _totalAzkar).clamp(0.0, 1.0);
 
     return Container(
       padding: const EdgeInsets.all(17),
@@ -283,7 +363,8 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Text('الأذكار المكتملة', style: theme.textTheme.bodyMedium),
               Text(
-                '$_completedToday / $totalAzkar',
+                // ✅ ما يعرضش 80 / 77 لو العدد زاد عن الإجمالي
+                '${_completedToday.clamp(0, _totalAzkar)} / $_totalAzkar',
                 style: theme.textTheme.titleMedium?.copyWith(
                   color: theme.colorScheme.primary,
                   fontWeight: FontWeight.bold,
@@ -345,51 +426,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildCategories(BuildContext context) {
-    final categories = [
-      const _CategoryItem(
-        title: 'القرآن الكريم',
-        subtitle: 'اقرأ آيات الله وتدبرها',
-        imagePath: 'assets/images/home/quran.jpg',
-        color: Color(0xFF176B55),
-        icon: Icons.menu_book_rounded,
-      ),
-      const _CategoryItem(
-        title: 'أذكار الصباح والمساء',
-        subtitle: 'حصّن يومك بذكر الله',
-        imagePath: 'assets/images/home/azkar.jpg',
-        color: Color(0xFF176B55),
-        icon: Icons.wb_twilight_rounded,
-      ),
-      const _CategoryItem(
-        title: 'السبحة الإلكترونية',
-        subtitle: 'سبّح واستغفر',
-        imagePath: 'assets/images/home/tasbeeh.jpg',
-        color: Color(0xFFC49A45),
-        icon: Icons.circle_outlined,
-      ),
-      const _CategoryItem(
-        title: 'دعاء اليوم',
-        subtitle: 'دعاء يرافق يومك',
-        imagePath: 'assets/images/home/dua.jpg',
-        color: Color(0xFF6486B5),
-        icon: Icons.volunteer_activism_rounded,
-      ),
-      const _CategoryItem(
-        title: 'الأذكار المفضلة',
-        subtitle: 'أذكارك المحفوظة',
-        imagePath: 'assets/images/home/favorites.jpg',
-        color: Color(0xFFBB6C78),
-        icon: Icons.favorite_rounded,
-      ),
-      const _CategoryItem(
-        title: 'التذكيرات',
-        subtitle: 'نظّم مواعيد أذكارك',
-        imagePath: 'assets/images/home/reminders.jpg',
-        color: Color(0xFF176B55),
-        icon: Icons.notifications_active_rounded,
-      ),
-    ];
+  Widget _buildCategories() {
+    const spacing = 13.0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -398,34 +436,47 @@ class _HomeScreenState extends State<HomeScreen> {
         final double cardWidth;
         final double cardHeight;
 
+        // 🐞 floorToDouble: من غيرها أحيانًا كسور الـ double بتخلي
+        // مجموع العرض أكبر بشعرة من الشاشة فالـ Wrap ينزل كارت لسطر لوحده.
         if (screenWidth >= 1200) {
           cardWidth = 350;
           cardHeight = 220;
         } else if (screenWidth >= 800) {
-          cardWidth = (screenWidth - 28) / 3;
+          cardWidth = ((screenWidth - spacing * 2) / 3).floorToDouble();
           cardHeight = 205;
         } else {
-          cardWidth = (screenWidth - 13) / 2;
+          cardWidth = ((screenWidth - spacing) / 2).floorToDouble();
           cardHeight = 165;
         }
 
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+
         return Wrap(
           alignment: WrapAlignment.center,
-          spacing: 13,
-          runSpacing: 13,
-          children: categories.map((item) {
-            return SizedBox(
-              width: cardWidth,
-              height: cardHeight,
-              child: _buildCategoryCard(context, item),
-            );
-          }).toList(),
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (final item in _categories)
+              SizedBox(
+                width: cardWidth,
+                height: cardHeight,
+                child: _buildCategoryCard(
+                  context,
+                  item,
+                  cacheWidth: (cardWidth * dpr).round(),
+                ),
+              ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildCategoryCard(BuildContext context, _CategoryItem item) {
+  Widget _buildCategoryCard(
+    BuildContext context,
+    _CategoryItem item, {
+    required int cacheWidth,
+  }) {
     final theme = Theme.of(context);
 
     return Material(
@@ -433,15 +484,17 @@ class _HomeScreenState extends State<HomeScreen> {
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _openCategory(context, item.title),
+        onTap: () => _openCategory(context, item),
         child: Stack(
           fit: StackFit.expand,
           children: [
             Image.asset(
               item.imagePath,
               fit: BoxFit.cover,
+              // ✅ يفك الصورة على قد حجم الكارت بس، فيوفر رام كتير
+              cacheWidth: cacheWidth,
               errorBuilder: (context, error, stackTrace) {
-                return Container(
+                return DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topRight,
@@ -548,93 +601,79 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _openCategory(BuildContext context, String title) async {
-    Widget? screen;
-
-    switch (title) {
-      case 'القرآن الكريم':
-        screen = const QuranSurahScreen();
-        break;
-      case 'أذكار الصباح والمساء':
-        screen = const AzkarScreen();
-        break;
-      case 'السبحة الإلكترونية':
-        screen = const TasbeehScreen();
-        break;
-      case 'الأذكار المفضلة':
-        screen = const FavoritesScreen();
-        break;
-      case 'دعاء اليوم':
-        screen = const DailyDuaScreen();
-        break;
-      case 'التذكيرات':
-        screen = const RemindersScreen();
-        break;
-    }
-
-    if (screen == null) return;
-
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen!));
-
+  Future<void> _openCategory(BuildContext context, _CategoryItem item) async {
+    await Navigator.push(context, MaterialPageRoute(builder: item.builder));
     await _loadDailyProgress();
   }
 
+  // 🐞 الـ InkWell كان تحت Container ملوّن، فتأثير الضغط (ripple)
+  // كان بيترسم ورا اللون ومش بيبان. دلوقتي Material + Ink.
   Widget _buildDailyReminder(BuildContext context) {
     final theme = Theme.of(context);
+    final radius = BorderRadius.circular(22);
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(22),
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const RemindersScreen()),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.all(17),
+    return Material(
+      color: Colors.transparent,
+      child: Ink(
         decoration: BoxDecoration(
           color: theme.colorScheme.primary.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: radius,
           border: Border.all(
             color: theme.colorScheme.primary.withValues(alpha: 0.08),
           ),
         ),
-        child: Row(
-          children: [
-            Container(
-              width: 49,
-              height: 49,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(
-                Icons.notifications_active_rounded,
-                size: 27,
-                color: theme.colorScheme.primary,
-              ),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'لا تنسَ ذكر الله',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+        child: InkWell(
+          borderRadius: radius,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const RemindersScreen()),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(17),
+            child: Row(
+              children: [
+                Container(
+                  width: 49,
+                  height: 49,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(16),
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    'اجعل الذكر عادة يومية لا تنقطع.',
-                    style: theme.textTheme.bodyMedium?.copyWith(fontSize: 12),
+                  child: Icon(
+                    Icons.notifications_active_rounded,
+                    size: 27,
+                    color: theme.colorScheme.primary,
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'لا تنسَ ذكر الله',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'اجعل الذكر عادة يومية لا تنقطع.',
+                        style:
+                            theme.textTheme.bodyMedium?.copyWith(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_left_rounded,
+                  color: theme.colorScheme.primary,
+                ),
+              ],
             ),
-            Icon(Icons.chevron_left_rounded, color: theme.colorScheme.primary),
-          ],
+          ),
         ),
       ),
     );
@@ -656,6 +695,7 @@ class _CategoryItem {
   final String imagePath;
   final Color color;
   final IconData icon;
+  final WidgetBuilder builder;
 
   const _CategoryItem({
     required this.title,
@@ -663,5 +703,6 @@ class _CategoryItem {
     required this.imagePath,
     required this.color,
     required this.icon,
+    required this.builder,
   });
 }

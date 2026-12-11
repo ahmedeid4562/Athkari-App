@@ -12,9 +12,7 @@ void main() async {
   await NotificationService.initialize();
   await NotificationService.requestPermission();
   final themeController = ThemeController();
-
   await themeController.loadTheme();
-
   runApp(AthkariApp(themeController: themeController));
 }
 

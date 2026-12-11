@@ -18,17 +18,41 @@ class QuranState {
 class QuranCubit extends Cubit<QuranState> {
   final QuranLocalData _quranLocalData;
 
+  bool _isLoading = false;
+
   QuranCubit(this._quranLocalData) : super(const QuranState());
 
   Future<void> loadSurahs() async {
-    emit(const QuranState(isLoading: true));
+    if (isClosed || _isLoading) return;
+
+    _isLoading = true;
+
+    emit(
+      const QuranState(
+        isLoading: true,
+      ),
+    );
 
     try {
       final surahs = await _quranLocalData.loadSurahs();
 
-      emit(QuranState(surahs: surahs));
-    } catch (e) {
-      emit(QuranState(error: e.toString()));
+      if (isClosed) return;
+
+      emit(
+        QuranState(
+          surahs: surahs,
+        ),
+      );
+    } catch (error) {
+      if (isClosed) return;
+
+      emit(
+        QuranState(
+          error: error.toString(),
+        ),
+      );
+    } finally {
+      _isLoading = false;
     }
   }
 }

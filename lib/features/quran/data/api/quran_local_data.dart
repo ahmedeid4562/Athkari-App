@@ -5,11 +5,21 @@ import '../model/quran_ayah_model.dart';
 import '../model/quran_surah_model.dart';
 
 class QuranLocalData {
-  Future<List<QuranSurahModel>> loadSurahs() async {
-    final xmlString = await rootBundle.loadString(
-      'assets/data/quran/quran-uthmani.xml',
-    );
+  Future<List<QuranSurahModel>>? _surahsFuture;
 
+  Future<List<QuranSurahModel>> loadSurahs() {
+    return _surahsFuture ??= _readSurahs().catchError(
+      (Object error) {
+        _surahsFuture = null;
+        throw error;
+      },
+    );
+  }
+
+  Future<List<QuranSurahModel>> _readSurahs() async {
+    const xmlPath = 'assets/data/quran/quran-uthmani.xml';
+
+    final xmlString = await rootBundle.loadString(xmlPath);
     final document = XmlDocument.parse(xmlString);
 
     final surahElements = document.findAllElements('sura');
@@ -25,7 +35,11 @@ class QuranLocalData {
         );
       }).toList();
 
-      return QuranSurahModel(number: number, name: name, ayahs: ayahs);
+      return QuranSurahModel(
+        number: number,
+        name: name,
+        ayahs: ayahs,
+      );
     }).toList();
 
     return surahs;

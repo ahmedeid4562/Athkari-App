@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../../core/constants/app_colors.dart';
 import '../../../../core/theme/theme_controller.dart';
 import '../../../home/presentation/view/home_screen.dart';
+
+const Color _green = Color(0xFF145B45);
+const Color _emerald = Color(0xFF1E8A66);
+const Color _deepGreen = Color(0xFF0B382D);
+const Color _gold = Color(0xFFC5A15B);
+const Color _lightGold = Color(0xFFF1D9A0);
+const Color _cream = Color(0xFFF8F6EF);
+const Color _muted = Color(0xFF85877E);
 
 class OnboardingScreen extends StatefulWidget {
   final ThemeController themeController;
@@ -23,11 +30,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   int _currentPage = 0;
   bool _isFinishing = false;
 
-  // ✅ كلاس صغير بدل Map<String, String>:
-  // مفيش ! في كل حتة، والغلط في اسم مفتاح بيظهر وقت الكتابة مش وقت التشغيل.
   static const List<_OnboardingPage> _pages = [
     _OnboardingPage(
       image: 'assets/images/onboarding/quran.jpg',
+      icon: Icons.menu_book_rounded,
       title: 'القرآن الكريم بين يديك',
       description:
           'اقرأ كتاب الله في أي وقت، وتصفّح السور والآيات، واحفظ موضع قراءتك لتكمل من حيث توقفت.',
@@ -35,6 +41,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ),
     _OnboardingPage(
       image: 'assets/images/onboarding/tasbeeh.jpg',
+      icon: Icons.radio_button_checked_rounded,
       title: 'اجعل لسانك عامرًا بالذكر',
       description:
           'حافظ على أذكار الصباح والمساء وأذكار الصلاة والنوم، واستخدم المسبحة الإلكترونية في تسبيحك.',
@@ -42,6 +49,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ),
     _OnboardingPage(
       image: 'assets/images/onboarding/mosque.jpg',
+      icon: Icons.mosque_rounded,
       title: 'رفيقك في طريق الطاعة',
       description:
           'احفظ أذكارك وأدعيتك المفضلة، واستقبل تذكيرات يومية تساعدك على الاستمرار في ذكر الله.',
@@ -105,8 +113,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkSecondaryText : AppColors.lightSecondaryText;
 
     // ✅ زرار الرجوع في أندرويد يرجع صفحة بدل ما يقفل التطبيق
     return PopScope(
@@ -120,92 +126,165 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: theme.scaffoldBackgroundColor,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            child: Column(
-              children: [
-                SizedBox(
-                  height: 45,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    // ✅ "تخطي" ملهاش لازمة في آخر صفحة
-                    child: AnimatedOpacity(
-                      opacity: _isLastPage ? 0 : 1,
-                      duration: const Duration(milliseconds: 200),
-                      child: TextButton(
-                        onPressed: _isLastPage ? null : _finishOnboarding,
-                        child: Text(
-                          'تخطي',
-                          style: TextStyle(
-                            color: secondaryText,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
+        backgroundColor: isDark ? const Color(0xFF0D1814) : _cream,
+        body: Stack(
+          children: [
+            // Soft glow behind the content
+            Positioned(
+              top: -120,
+              left: -80,
+              right: -80,
+              child: Container(
+                height: 360,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      (isDark ? _emerald : _gold)
+                          .withValues(alpha: isDark ? 0.22 : 0.20),
+                      Colors.transparent,
+                    ],
                   ),
                 ),
-                Expanded(
-                  child: PageView.builder(
-                    controller: _pageController,
-                    itemCount: _pages.length,
-                    onPageChanged: (index) {
-                      setState(() => _currentPage = index);
-                    },
-                    itemBuilder: (context, index) => _buildPage(
-                      theme,
-                      _pages[index],
-                      isDark: isDark,
-                      secondaryText: secondaryText,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _buildDots(),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  height: 56,
-                  child: ElevatedButton(
-                    onPressed: _nextPage,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: Text(
-                      _isLastPage ? 'ابدأ رحلتك الآن' : 'التالي',
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
+              ),
             ),
-          ),
+            SafeArea(
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                child: Column(
+                  children: [
+                    _buildTopBar(isDark),
+                    Expanded(
+                      child: PageView.builder(
+                        controller: _pageController,
+                        itemCount: _pages.length,
+                        physics: const BouncingScrollPhysics(),
+                        onPageChanged: (index) {
+                          setState(() => _currentPage = index);
+                        },
+                        itemBuilder: (context, index) {
+                          final page = _buildPage(
+                            theme,
+                            _pages[index],
+                            isDark: isDark,
+                          );
+
+                          // Subtle parallax: neighbours fade and shrink a bit
+                          return AnimatedBuilder(
+                            animation: _pageController,
+                            child: page,
+                            builder: (context, child) {
+                              var value = _currentPage.toDouble();
+                              if (_pageController.hasClients &&
+                                  _pageController.position.haveDimensions) {
+                                value = _pageController.page ?? value;
+                              }
+                              final d = (value - index).abs().clamp(0.0, 1.0);
+
+                              return Opacity(
+                                opacity: 1 - d * 0.6,
+                                child: Transform.scale(
+                                  scale: 1 - d * 0.06,
+                                  child: child,
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildDots(),
+                    const SizedBox(height: 22),
+                    _buildButton(),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  // 🐞 الصورة كان طولها 36% من طول الشاشة كلها + العنوان + الوصف،
-  // فعلى الموبايلات الصغيرة أو بالعرض أو لو الخط مكبّر من الإعدادات
-  // كان بيطلع الشريط الأصفر "RenderFlex overflowed".
-  // دلوقتي الصورة بتاخد نسبة من المساحة المتاحة فعلًا، والمحتوى بيسكرول لو مش كفاية.
+  Widget _buildTopBar(bool isDark) {
+    return SizedBox(
+      height: 48,
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [_emerald, _deepGreen],
+              ),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(
+              Icons.mosque_rounded,
+              color: _lightGold,
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 10),
+          ShaderMask(
+            shaderCallback: (rect) => LinearGradient(
+              colors: isDark
+                  ? const [Colors.white, _lightGold]
+                  : const [_deepGreen, _emerald],
+            ).createShader(rect),
+            child: const Text(
+              'أذكاري',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 19,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          const Spacer(),
+          // ✅ "تخطي" ملهاش لازمة في آخر صفحة
+          AnimatedOpacity(
+            opacity: _isLastPage ? 0 : 1,
+            duration: const Duration(milliseconds: 200),
+            child: TextButton(
+              onPressed: _isLastPage ? null : _finishOnboarding,
+              style: TextButton.styleFrom(
+                backgroundColor: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.white,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(30),
+                ),
+              ),
+              child: Text(
+                'تخطي',
+                style: TextStyle(
+                  color: isDark ? Colors.white70 : _muted,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 🐞 الصورة بتاخد نسبة من المساحة المتاحة فعلًا، والمحتوى بيسكرول
+  // لو مش كفاية (موبايلات صغيرة / خط مكبّر) بدل شريط RenderFlex overflowed.
   Widget _buildPage(
     ThemeData theme,
     _OnboardingPage page, {
     required bool isDark,
-    required Color secondaryText,
   }) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -219,23 +298,44 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 _buildImage(page, imageHeight),
-                const SizedBox(height: 32),
-                Text(
-                  page.title,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: isDark ? AppColors.darkText : AppColors.lightText,
+                const SizedBox(height: 30),
+                ShaderMask(
+                  shaderCallback: (rect) => LinearGradient(
+                    colors: isDark
+                        ? const [Colors.white, Color(0xFFE8D6A8)]
+                        : const [_deepGreen, _green],
+                  ).createShader(rect),
+                  child: Text(
+                    page.title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 25,
+                      fontWeight: FontWeight.w900,
+                      height: 1.4,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _goldLine(),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: Icon(Icons.auto_awesome, color: _gold, size: 13),
+                    ),
+                    _goldLine(),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 Text(
                   page.description,
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    color: secondaryText,
+                  style: TextStyle(
+                    color: isDark ? Colors.white60 : _muted,
                     height: 1.9,
-                    fontSize: 15,
+                    fontSize: 14.5,
                   ),
                 ),
               ],
@@ -246,22 +346,31 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
+  Widget _goldLine() {
+    return Container(
+      width: 28,
+      height: 1,
+      color: _gold.withValues(alpha: 0.7),
+    );
+  }
+
   Widget _buildImage(_OnboardingPage page, double height) {
     return Container(
       width: double.infinity,
       height: height,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: _gold.withValues(alpha: 0.35)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 25,
-            offset: const Offset(0, 12),
+            color: _deepGreen.withValues(alpha: 0.28),
+            blurRadius: 28,
+            offset: const Offset(0, 14),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(29),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -269,12 +378,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               page.image,
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
-                return Container(
-                  color: AppColors.primary.withValues(alpha: 0.12),
-                  child: const Icon(
-                    Icons.image_not_supported_outlined,
-                    size: 65,
-                    color: AppColors.primary,
+                return DecoratedBox(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [_emerald, _deepGreen],
+                    ),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      page.icon,
+                      size: 70,
+                      color: Colors.white.withValues(alpha: 0.8),
+                    ),
                   ),
                 );
               },
@@ -285,23 +402,47 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: 0.65),
+                    Colors.black.withValues(alpha: 0.03),
+                    Colors.black.withValues(alpha: 0.15),
+                    Colors.black.withValues(alpha: 0.80),
                   ],
+                  stops: const [0, 0.45, 1],
                 ),
               ),
             ),
             Positioned(
-              bottom: 22,
+              top: 14,
+              right: 14,
+              child: Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.93),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(page.icon, color: _green, size: 22),
+              ),
+            ),
+            Positioned(
+              bottom: 20,
               right: 20,
               left: 20,
-              child: Text(
-                page.label,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 19,
-                  fontWeight: FontWeight.bold,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.28),
+                  borderRadius: BorderRadius.circular(30),
+                  border: Border.all(color: _gold.withValues(alpha: 0.5)),
+                ),
+                child: Text(
+                  page.label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: _lightGold,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ),
@@ -319,29 +460,98 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
         return AnimatedContainer(
           duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
           margin: const EdgeInsets.symmetric(horizontal: 4),
-          width: isActive ? 30 : 9,
+          width: isActive ? 32 : 9,
           height: 9,
           decoration: BoxDecoration(
-            color: isActive
-                ? AppColors.primary
-                : AppColors.primary.withValues(alpha: 0.25),
+            gradient: isActive
+                ? const LinearGradient(colors: [_gold, _lightGold])
+                : null,
+            color: isActive ? null : _gold.withValues(alpha: 0.28),
             borderRadius: BorderRadius.circular(10),
           ),
         );
       }),
     );
   }
+
+  Widget _buildButton() {
+    return SizedBox(
+      width: double.infinity,
+      height: 58,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: [Color(0xFF1B7A5C), _deepGreen],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: _gold.withValues(alpha: 0.45)),
+          boxShadow: [
+            BoxShadow(
+              color: _deepGreen.withValues(alpha: 0.35),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: _nextPage,
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 250),
+                    child: Text(
+                      _isLastPage ? 'ابدأ رحلتك الآن' : 'التالي',
+                      key: ValueKey(_isLastPage),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: _gold,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.arrow_back_rounded,
+                      color: _deepGreen,
+                      size: 18,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _OnboardingPage {
   final String image;
+  final IconData icon;
   final String title;
   final String description;
   final String label;
 
   const _OnboardingPage({
     required this.image,
+    required this.icon,
     required this.title,
     required this.description,
     required this.label,

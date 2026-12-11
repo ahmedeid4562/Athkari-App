@@ -1,20 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/api/quran_partition_local_data.dart';
 import '../../data/api/quran_preferences_service.dart';
+import '../../data/model/quran_partition_model.dart';
 import '../../data/model/quran_surah_model.dart';
 
 class QuranReadingScreen extends StatefulWidget {
   final List<QuranSurahModel> surahs;
   final int initialIndex;
-  final int? initialAyah;
+  final int initialAyah;
 
   const QuranReadingScreen({
     super.key,
     required this.surahs,
     required this.initialIndex,
-    this.initialAyah,
+    required this.initialAyah,
   });
 
   @override
@@ -22,516 +26,681 @@ class QuranReadingScreen extends StatefulWidget {
 }
 
 class _QuranReadingScreenState extends State<QuranReadingScreen> {
-  final QuranPreferencesService _preferencesService = QuranPreferencesService();
+  static const int _totalPages = 604;
+  static const String _lastPageKey = 'quran_images_last_page';
 
-  final ScrollController _scrollController = ScrollController();
+  static const Color _green = Color(0xFF263C32);
+  static const Color _gold = Color(0xFFC5A15B);
+  static const Color _cream = Color(0xFFF8F0DC);
 
-  final GlobalKey _quranTextKey = GlobalKey();
-  late List<GlobalKey> _ayahKeys;
+  PageController? _pageController;
 
-  double fontSize = 25;
-  int currentAyah = 1;
-  bool isBookmarked = false;
-  bool _isTrackingScroll = false;
+  final QuranPartitionLocalData _partitionData = QuranPartitionLocalData();
+
+  final QuranPreferencesService _preferencesService =
+      QuranPreferencesService();
+
+  Map<int, QuranPartitionModel> _pageMap = {};
+  List<QuranPartitionModel> _juzs = [];
+  List<QuranPartitionModel> _quarters = [];
+
+  int _currentPage = 1;
+
+  bool _isLoading = true;
+  bool _showControls = true;
+  bool _isBookmarked = false;
+  bool _isBookmarkSaving = false;
+
+  Timer? _saveDebounce;
+  Future<void> _saveQueue = Future<void>.value();
+
+  QuranPartitionModel? get _currentPageInfo => _pageMap[_currentPage];
+
+  QuranSurahModel? get _currentSurah {
+    final info = _currentPageInfo;
+    if (info == null) return null;
+
+    for (final surah in widget.surahs) {
+      if (surah.number == info.surahNumber) return surah;
+    }
+
+    return null;
+  }
+
+  QuranPartitionModel? _findCurrentMarker(
+    List<QuranPartitionModel> markers,
+  ) {
+    final current = _currentPageInfo;
+    if (current == null || markers.isEmpty) return null;
+
+    QuranPartitionModel? result;
+
+    for (final marker in markers) {
+      final isBeforeOrEqual =
+          marker.surahNumber < current.surahNumber ||
+              (marker.surahNumber == current.surahNumber &&
+                  marker.ayahNumber <= current.ayahNumber);
+
+      if (isBeforeOrEqual) {
+        result = marker;
+      } else {
+        break;
+      }
+    }
+
+    return result;
+  }
+
+  int? get _currentJuz => _findCurrentMarker(_juzs)?.index;
+
+  int? get _currentQuarter => _findCurrentMarker(_quarters)?.index;
+
+  int? get _currentHizb {
+    final quarter = _currentQuarter;
+    if (quarter == null) return null;
+
+    return ((quarter - 1) ~/ 4) + 1;
+  }
 
   @override
   void initState() {
     super.initState();
 
-    final surah = widget.surahs[widget.initialIndex];
+    SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.immersiveSticky,
+    );
 
-    currentAyah =
-        widget.initialAyah != null &&
-            widget.initialAyah! >= 1 &&
-            widget.initialAyah! <= surah.ayahCount
-        ? widget.initialAyah!
-        : 1;
-
-    _ayahKeys = List.generate(surah.ayahCount, (_) => GlobalKey());
-
-    _scrollController.addListener(_updateCurrentAyahFromScroll);
-
-    _savePosition();
-    _checkBookmark();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _restoreInitialAyah();
-    });
+    _loadReader();
   }
 
-  Future<void> _restoreInitialAyah() async {
-    if (!mounted) return;
+  @override
+  void dispose() {
+    if (_saveDebounce?.isActive ?? false) {
+      _saveDebounce!.cancel();
+      _saveCurrentPage();
+    }
 
-    final ayahContext = _ayahKeys[currentAyah - 1].currentContext;
+    _pageController?.dispose();
 
-    if (ayahContext != null) {
-      await Scrollable.ensureVisible(
-        ayahContext,
-        alignment: 0.25,
-        duration: Duration.zero,
+    SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.edgeToEdge,
+    );
+
+    super.dispose();
+  }
+
+  // ===== تحميل المصحف =====
+
+  Future<void> _loadReader() async {
+    try {
+      final results = await Future.wait<List<QuranPartitionModel>>([
+        _partitionData.loadPages(),
+        _partitionData.loadJuzs(),
+        _partitionData.loadQuarters(),
+      ]);
+
+      final pages = results[0]
+        ..sort((a, b) => a.index.compareTo(b.index));
+
+      final juzs = results[1]
+        ..sort((a, b) => a.index.compareTo(b.index));
+
+      final quarters = results[2]
+        ..sort((a, b) => a.index.compareTo(b.index));
+
+      final index = widget.initialIndex;
+
+      final surahNumber =
+          (index >= 0 && index < widget.surahs.length)
+              ? widget.surahs[index].number
+              : 1;
+
+      final initialPage = _findPageForAyah(
+        surahNumber,
+        widget.initialAyah,
+        pages,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _pageMap = {
+          for (final page in pages) page.index: page,
+        };
+
+        _juzs = juzs;
+        _quarters = quarters;
+
+        _currentPage = initialPage;
+
+        _pageController = PageController(
+          initialPage: initialPage - 1,
+        );
+
+        _isLoading = false;
+      });
+
+      _precacheAround(initialPage);
+
+      await _updateBookmarkStatus();
+      await _saveCurrentPage();
+    } catch (error) {
+      debugPrint('Quran loading error: $error');
+
+      if (!mounted) return;
+
+      setState(() => _isLoading = false);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('حدث خطأ أثناء تحميل صفحات المصحف'),
+        ),
       );
     }
-
-    if (!mounted) return;
-
-    _isTrackingScroll = true;
-    _updateCurrentAyahFromScroll();
   }
 
-  void _updateCurrentAyahFromScroll() {
-    if (!_isTrackingScroll || !_scrollController.hasClients || !mounted) {
-      return;
-    }
+  int _findPageForAyah(
+    int surahNumber,
+    int ayahNumber,
+    List<QuranPartitionModel> pages,
+  ) {
+    if (pages.isEmpty) return 1;
 
-    final quranContext = _quranTextKey.currentContext;
+    int result = 1;
 
-    if (quranContext == null) return;
+    for (final page in pages) {
+      final isBeforeOrEqual =
+          page.surahNumber < surahNumber ||
+              (page.surahNumber == surahNumber &&
+                  page.ayahNumber <= ayahNumber);
 
-    final quranObject = quranContext.findRenderObject();
-
-    if (quranObject is! RenderBox || !quranObject.hasSize) return;
-
-    final quranTop = quranObject.localToGlobal(Offset.zero).dy;
-    final quranBottom = quranTop + quranObject.size.height;
-
-    int? visibleAyah;
-
-    for (var index = 0; index < _ayahKeys.length; index++) {
-      final ayahContext = _ayahKeys[index].currentContext;
-
-      if (ayahContext == null) continue;
-
-      final ayahObject = ayahContext.findRenderObject();
-
-      if (ayahObject is! RenderBox || !ayahObject.hasSize) continue;
-
-      final ayahTop = ayahObject.localToGlobal(Offset.zero).dy;
-      final ayahBottom = ayahTop + ayahObject.size.height;
-
-      if (ayahBottom > quranTop + 8 && ayahTop < quranBottom) {
-        visibleAyah = index + 1;
+      if (isBeforeOrEqual) {
+        result = page.index;
+      } else {
         break;
       }
     }
 
-    if (visibleAyah == null || visibleAyah == currentAyah) return;
-
-    setState(() {
-      currentAyah = visibleAyah!;
-    });
-
-    _savePosition();
+    return result.clamp(1, _totalPages).toInt();
   }
 
-  Future<void> _savePosition() async {
-    await _preferencesService.saveLastPosition(
-      surahNumber: widget.surahs[widget.initialIndex].number,
-      ayahNumber: currentAyah,
+  // ===== صور الصفحات =====
+
+  ImageProvider _pageProvider(int page) {
+    final mq = MediaQuery.of(context);
+
+    final width =
+        (mq.size.shortestSide * mq.devicePixelRatio).round();
+
+    return ResizeImage(
+      AssetImage('assets/data/quran/pages/$page.png'),
+      width: width,
+      policy: ResizeImagePolicy.fit,
     );
   }
 
-  Future<void> _checkBookmark() async {
-    final result = await _preferencesService.isBookmarked(
-      surahNumber: widget.surahs[widget.initialIndex].number,
-      ayahNumber: currentAyah,
+  void _precacheAround(int page) {
+    for (final p in [page - 1, page + 1]) {
+      if (p >= 1 && p <= _totalPages) {
+        precacheImage(
+          _pageProvider(p),
+          context,
+          onError: (_, __) {},
+        );
+      }
+    }
+  }
+
+  // ===== الحفظ =====
+
+  Future<void> _saveCurrentPage() {
+    final page = _currentPage;
+    final info = _currentPageInfo;
+
+    final operation = _saveQueue.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+
+      await prefs.setInt(_lastPageKey, page);
+
+      if (info != null) {
+        await _preferencesService.saveLastPosition(
+          surahNumber: info.surahNumber,
+          ayahNumber: info.ayahNumber,
+        );
+      }
+    });
+
+    _saveQueue = operation.catchError(
+      (Object error, StackTrace _) {
+        debugPrint('Save Quran page error: $error');
+      },
+    );
+
+    return _saveQueue;
+  }
+
+  void _scheduleSaveCurrentPage() {
+    _saveDebounce?.cancel();
+
+    _saveDebounce = Timer(
+      const Duration(milliseconds: 400),
+      () {
+        if (mounted) _saveCurrentPage();
+      },
+    );
+  }
+
+  // ===== العلامة المرجعية =====
+
+  Future<void> _updateBookmarkStatus() async {
+    final info = _currentPageInfo;
+    if (info == null) return;
+
+    final saved = await _preferencesService.isBookmarked(
+      surahNumber: info.surahNumber,
+      ayahNumber: info.ayahNumber,
     );
 
     if (!mounted) return;
 
-    setState(() {
-      isBookmarked = result;
-    });
+    final current = _currentPageInfo;
+
+    if (current == null ||
+        current.surahNumber != info.surahNumber ||
+        current.ayahNumber != info.ayahNumber) {
+      return;
+    }
+
+    setState(() => _isBookmarked = saved);
   }
 
   Future<void> _toggleBookmark() async {
-    final surahNumber = widget.surahs[widget.initialIndex].number;
+    if (_isBookmarkSaving || _isLoading) return;
 
-    if (isBookmarked) {
-      await _preferencesService.removeBookmark(
-        surahNumber: surahNumber,
-        ayahNumber: currentAyah,
-      );
-    } else {
-      await _preferencesService.addBookmark(
-        surahNumber: surahNumber,
-        ayahNumber: currentAyah,
-      );
-    }
+    final info = _currentPageInfo;
+    if (info == null) return;
 
-    if (!mounted) return;
+    final previousValue = _isBookmarked;
+    final newValue = !previousValue;
 
     setState(() {
-      isBookmarked = !isBookmarked;
+      _isBookmarked = newValue;
+      _isBookmarkSaving = true;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          isBookmarked
-              ? 'تم حفظ الآية في الآيات المحفوظة'
-              : 'تم حذف الآية من الآيات المحفوظة',
+    try {
+      if (newValue) {
+        await _preferencesService.addBookmark(
+          surahNumber: info.surahNumber,
+          ayahNumber: info.ayahNumber,
+        );
+      } else {
+        await _preferencesService.removeBookmark(
+          surahNumber: info.surahNumber,
+          ayahNumber: info.ayahNumber,
+        );
+      }
+    } catch (error) {
+      debugPrint('Bookmark error: $error');
+
+      if (!mounted) return;
+
+      final current = _currentPageInfo;
+
+      if (current != null &&
+          current.surahNumber == info.surahNumber &&
+          current.ayahNumber == info.ayahNumber) {
+        setState(() => _isBookmarked = previousValue);
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('حدث خطأ أثناء حفظ العلامة'),
         ),
-      ),
-    );
-  }
-
-  String _toArabicNumbers(int number) {
-    const numbers = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-
-    return number
-        .toString()
-        .split('')
-        .map((digit) => numbers[int.parse(digit)])
-        .join();
-  }
-
-  String _getSelectedAyahText() {
-    final surah = widget.surahs[widget.initialIndex];
-
-    final ayah = surah.ayahs.firstWhere((ayah) => ayah.number == currentAyah);
-
-    return 'سورة ${surah.name} - الآية ${_toArabicNumbers(currentAyah)}\n\n'
-        '${ayah.text}\n\n'
-        'المصدر: Tanzil Project - https://tanzil.net';
-  }
-
-  Future<void> _copyAyah() async {
-    await Clipboard.setData(ClipboardData(text: _getSelectedAyahText()));
-
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('تم نسخ الآية بنجاح')));
-  }
-
-  Future<void> _shareAyah() async {
-    await SharePlus.instance.share(ShareParams(text: _getSelectedAyahText()));
-  }
-
-  void _navigateToSurah(int index) {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) =>
-            QuranReadingScreen(surahs: widget.surahs, initialIndex: index),
-      ),
-    );
-  }
-
-  void _increaseFont() {
-    if (fontSize < 40) {
-      setState(() {
-        fontSize += 2;
-      });
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isBookmarkSaving = false);
+      }
     }
   }
 
-  void _decreaseFont() {
-    if (fontSize > 18) {
-      setState(() {
-        fontSize -= 2;
-      });
-    }
+  // ===== الانتقال لصفحة =====
+
+  void _goToPage(int page) {
+    final controller = _pageController;
+
+    if (page < 1 || page > _totalPages) return;
+    if (controller == null || !controller.hasClients) return;
+
+    controller.jumpToPage(page - 1);
   }
 
-  Future<void> _selectAyah() async {
-    final controller = TextEditingController(text: currentAyah.toString());
+  Future<void> _showPagePicker() async {
+    final controller = TextEditingController(
+      text: _currentPage.toString(),
+    );
 
-    final selected = await showDialog<int>(
+    String? errorMessage;
+
+    final selectedPage = await showDialog<int>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('الانتقال إلى آية'),
-          content: TextField(
-            controller: controller,
-            keyboardType: TextInputType.number,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'اكتب رقم الآية',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('إلغاء'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final value = int.tryParse(controller.text);
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            void submit() {
+              final page = int.tryParse(controller.text.trim());
 
-                if (value == null ||
-                    value < 1 ||
-                    value > widget.surahs[widget.initialIndex].ayahCount) {
-                  return;
-                }
+              if (page == null ||
+                  page < 1 ||
+                  page > _totalPages) {
+                setDialogState(() {
+                  errorMessage = 'أدخل رقم صفحة من 1 إلى 604';
+                });
 
-                Navigator.pop(dialogContext, value);
-              },
-              child: const Text('انتقال'),
-            ),
-          ],
+                return;
+              }
+
+              Navigator.pop(dialogContext, page);
+            }
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: const Text(
+                'الانتقال إلى صفحة',
+                textAlign: TextAlign.center,
+              ),
+              content: TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                textInputAction: TextInputAction.go,
+                onSubmitted: (_) => submit(),
+                decoration: InputDecoration(
+                  hintText: 'رقم الصفحة من 1 إلى 604',
+                  errorText: errorMessage,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onChanged: (_) {
+                  if (errorMessage != null) {
+                    setDialogState(() {
+                      errorMessage = null;
+                    });
+                  }
+                },
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('إلغاء'),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _green,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: submit,
+                  child: const Text('انتقال'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
 
     controller.dispose();
 
-    if (selected == null || !mounted) return;
+    if (selectedPage != null && mounted) {
+      _goToPage(selectedPage);
+    }
+  }
 
-    setState(() {
-      currentAyah = selected;
-    });
+  // ===== الواجهة =====
 
-    await _savePosition();
-    await _checkBookmark();
-
-    if (!mounted) return;
-
-    await _scrollToAyah(selected);
-
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('أنت الآن عند الآية رقم ${_toArabicNumbers(selected)}'),
+  Widget _topIcon({
+    required IconData icon,
+    required VoidCallback onPressed,
+    String? tooltip,
+    Color color = Colors.white,
+  }) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      icon: Icon(
+        icon,
+        color: color,
+        size: 23,
       ),
     );
   }
 
-  Future<void> _scrollToAyah(int ayahNumber) async {
-    final ayahContext = _ayahKeys[ayahNumber - 1].currentContext;
+  Widget _buildTopBar() {
+    final surah = _currentSurah;
 
-    if (ayahContext == null) return;
-
-    await Scrollable.ensureVisible(
-      ayahContext,
-      alignment: 0.25,
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeInOut,
+    return SafeArea(
+      bottom: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: 5,
+        ),
+        decoration: BoxDecoration(
+          color: _green.withValues(alpha: 0.97),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: _gold.withValues(alpha: 0.65),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.12),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            _topIcon(
+              icon: Icons.arrow_back_ios_new,
+              tooltip: 'رجوع',
+              onPressed: () => Navigator.pop(context),
+            ),
+            _topIcon(
+              icon: Icons.menu_book_outlined,
+              tooltip: 'اختيار الصفحة',
+              onPressed: _showPagePicker,
+            ),
+            _topIcon(
+              icon: _isBookmarked
+                  ? Icons.bookmark
+                  : Icons.bookmark_border,
+              tooltip: 'العلامة المرجعية',
+              color: _isBookmarked ? _gold : Colors.white,
+              onPressed: _toggleBookmark,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    surah?.name ?? 'القرآن الكريم',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'الجزء ${_currentJuz ?? '-'}'
+                    ' • الحزب ${_currentHizb ?? '-'}'
+                    ' • الربع ${_currentQuarter ?? '-'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFE6D5AE),
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  @override
-  void dispose() {
-    _scrollController.removeListener(_updateCurrentAyahFromScroll);
-    _scrollController.dispose();
-    super.dispose();
+  // ===== صورة صفحة المصحف =====
+
+Widget _buildPageImage(int page) {
+  return Container(
+    color: _cream,
+    alignment: Alignment.center,
+    child: ClipRect(
+      child: Transform.scale(
+        scaleX: 1.0,
+        scaleY: 1.26,
+        child: Image.asset(
+          'assets/data/quran/pages/$page.png',
+          fit: BoxFit.fitWidth,
+          width: double.infinity,
+          height: double.infinity,
+          filterQuality: FilterQuality.high,
+          errorBuilder: (context, error, stackTrace) {
+            return const Center(
+              child: Text('تعذر تحميل صورة الصفحة'),
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+  Widget _buildBottomBar() {
+    return SafeArea(
+      top: false,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 22,
+            vertical: 10,
+          ),
+          decoration: BoxDecoration(
+            color: _green.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(
+              color: _gold.withValues(alpha: 0.7),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Text(
+            'صفحة $_currentPage من $_totalPages',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final surah = widget.surahs[widget.initialIndex];
+    if (_isLoading) {
+      return const Scaffold(
+        backgroundColor: _cream,
+        body: Center(
+          child: CircularProgressIndicator(
+            color: _green,
+          ),
+        ),
+      );
+    }
+
+    final controller = _pageController;
+
+    if (_pageMap.isEmpty || controller == null) {
+      return const Scaffold(
+        backgroundColor: _cream,
+        body: Center(
+          child: Text('لم يتم العثور على صفحات المصحف'),
+        ),
+      );
+    }
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          'سورة ${surah.name}',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        centerTitle: true,
-      ),
-      body: ListView(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(16),
+      backgroundColor: _cream,
+      body: Stack(
         children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.menu_book_rounded,
-                  size: 38,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'سورة ${surah.name}',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text('عدد الآيات: ${surah.ayahCount}'),
-                const SizedBox(height: 6),
-                Text(
-                  'الآية المحددة: ${_toArabicNumbers(currentAyah)}',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ],
+          Positioned.fill(
+            child: PageView.builder(
+              controller: controller,
+              itemCount: _totalPages,
+              reverse: Directionality.of(context) ==
+                  TextDirection.ltr,
+              onPageChanged: (index) {
+                setState(() {
+                  _currentPage = index + 1;
+                  _isBookmarked = false;
+                });
+
+                _precacheAround(_currentPage);
+                _scheduleSaveCurrentPage();
+                _updateBookmarkStatus();
+              },
+              itemBuilder: (context, index) {
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    setState(() {
+                      _showControls = !_showControls;
+                    });
+                  },
+                  child: _buildPageImage(index + 1),
+                );
+              },
             ),
           ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: [
-                  const Text(
-                    'حجم الخط',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      IconButton.filledTonal(
-                        onPressed: _decreaseFont,
-                        icon: const Icon(Icons.remove),
-                        tooltip: 'تصغير الخط',
-                      ),
-                      const SizedBox(width: 20),
-                      Text(
-                        fontSize.toInt().toString(),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      IconButton.filledTonal(
-                        onPressed: _increaseFont,
-                        icon: const Icon(Icons.add),
-                        tooltip: 'تكبير الخط',
-                      ),
-                      const SizedBox(width: 12),
-                      IconButton(
-                        onPressed: () {
-                          setState(() {
-                            fontSize = 25;
-                          });
-                        },
-                        icon: const Icon(Icons.restart_alt),
-                        tooltip: 'الحجم الافتراضي',
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          if (_showControls) ...[
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _buildTopBar(),
             ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _selectAyah,
-              icon: const Icon(Icons.pin_drop_outlined),
-              label: const Text(
-                'الانتقال إلى آية معينة',
-                style: TextStyle(fontSize: 16),
-              ),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 15),
-              ),
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: _buildBottomBar(),
             ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _toggleBookmark,
-              icon: Icon(isBookmarked ? Icons.bookmark : Icons.bookmark_border),
-              label: Text(
-                isBookmarked ? 'إزالة من الآيات المحفوظة' : 'احفظ هذه الآية',
-                style: const TextStyle(fontSize: 16),
-              ),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 15),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _copyAyah,
-              icon: const Icon(Icons.copy),
-              label: const Text('نسخ الآية', style: TextStyle(fontSize: 16)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 15),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _shareAyah,
-              icon: const Icon(Icons.share),
-              label: const Text('مشاركة الآية', style: TextStyle(fontSize: 16)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 15),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            key: _quranTextKey,
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: theme.dividerColor.withValues(alpha: 0.3),
-              ),
-            ),
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final ayah in surah.ayahs)
-                    Padding(
-                      key: _ayahKeys[ayah.number - 1],
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Text(
-                        '${ayah.text} ۝${_toArabicNumbers(ayah.number)}',
-                        textDirection: TextDirection.rtl,
-                        textAlign: TextAlign.justify,
-                        style: TextStyle(
-                          color: ayah.number == currentAyah
-                              ? theme.colorScheme.tertiary
-                              : theme.colorScheme.primary,
-                          fontSize: fontSize,
-                          height: 2.2,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: widget.initialIndex > 0
-                      ? () => _navigateToSurah(widget.initialIndex - 1)
-                      : null,
-                  child: const Text('السورة السابقة'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: widget.initialIndex < widget.surahs.length - 1
-                      ? () => _navigateToSurah(widget.initialIndex + 1)
-                      : null,
-                  child: const Text('السورة التالية'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
+          ],
         ],
       ),
     );

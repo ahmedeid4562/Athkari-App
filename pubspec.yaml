@@ -21,6 +21,7 @@ dependencies:
   flutter_timezone: ^5.1.1
   share_plus: ^13.3.1
   xml: ^7.1.0
+  screen_brightness: ^2.1.11
 
 dev_dependencies:
   flutter_test:
@@ -37,6 +38,7 @@ flutter:
     - assets/images/onboarding/
     - assets/app_icon/
     - assets/images/home/
+    - assets/data/quran/pages/
 
 flutter_launcher_icons:
   android: true

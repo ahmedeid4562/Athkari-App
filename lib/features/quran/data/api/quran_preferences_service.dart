@@ -7,6 +7,8 @@ class QuranPreferencesService {
   static const String _lastAyahKey = 'quran_last_ayah';
   static const String _bookmarksKey = 'quran_bookmarks';
 
+  Future<void> _bookmarkQueue = Future<void>.value();
+
   Future<void> saveLastPosition({
     required int surahNumber,
     required int ayahNumber,
@@ -27,49 +29,72 @@ class QuranPreferencesService {
       return null;
     }
 
-    return {'surah': surah, 'ayah': ayah};
+    return {
+      'surah': surah,
+      'ayah': ayah,
+    };
   }
 
   Future<List<Map<String, int>>> getBookmarks() async {
     final prefs = await SharedPreferences.getInstance();
 
     final savedBookmarks = prefs.getStringList(_bookmarksKey) ?? [];
+    final bookmarks = <Map<String, int>>[];
 
-    return savedBookmarks.map((item) {
-      final decoded = jsonDecode(item) as Map<String, dynamic>;
+    for (final item in savedBookmarks) {
+      try {
+        final decoded = jsonDecode(item);
 
-      return {'surah': decoded['surah'] as int, 'ayah': decoded['ayah'] as int};
-    }).toList();
+        if (decoded is! Map<String, dynamic>) continue;
+
+        final surah = decoded['surah'];
+        final ayah = decoded['ayah'];
+
+        if (surah is! int || ayah is! int) continue;
+
+        bookmarks.add({
+          'surah': surah,
+          'ayah': ayah,
+        });
+      } catch (error) {
+        continue;
+      }
+    }
+
+    return bookmarks;
   }
 
   Future<void> addBookmark({
     required int surahNumber,
     required int ayahNumber,
-  }) async {
-    final bookmarks = await getBookmarks();
+  }) {
+    return _updateBookmarks((bookmarks) {
+      final exists = bookmarks.any(
+        (item) =>
+            item['surah'] == surahNumber &&
+            item['ayah'] == ayahNumber,
+      );
 
-    final exists = bookmarks.any(
-      (item) => item['surah'] == surahNumber && item['ayah'] == ayahNumber,
-    );
-
-    if (exists) return;
-
-    bookmarks.add({'surah': surahNumber, 'ayah': ayahNumber});
-
-    await _saveBookmarks(bookmarks);
+      if (!exists) {
+        bookmarks.add({
+          'surah': surahNumber,
+          'ayah': ayahNumber,
+        });
+      }
+    });
   }
 
   Future<void> removeBookmark({
     required int surahNumber,
     required int ayahNumber,
-  }) async {
-    final bookmarks = await getBookmarks();
-
-    bookmarks.removeWhere(
-      (item) => item['surah'] == surahNumber && item['ayah'] == ayahNumber,
-    );
-
-    await _saveBookmarks(bookmarks);
+  }) {
+    return _updateBookmarks((bookmarks) {
+      bookmarks.removeWhere(
+        (item) =>
+            item['surah'] == surahNumber &&
+            item['ayah'] == ayahNumber,
+      );
+    });
   }
 
   Future<bool> isBookmarked({
@@ -79,15 +104,31 @@ class QuranPreferencesService {
     final bookmarks = await getBookmarks();
 
     return bookmarks.any(
-      (item) => item['surah'] == surahNumber && item['ayah'] == ayahNumber,
+      (item) =>
+          item['surah'] == surahNumber &&
+          item['ayah'] == ayahNumber,
     );
   }
 
-  Future<void> _saveBookmarks(List<Map<String, int>> bookmarks) async {
-    final prefs = await SharedPreferences.getInstance();
+  Future<void> _updateBookmarks(
+    void Function(List<Map<String, int>>) update,
+  ) {
+    final operation = _bookmarkQueue.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      final bookmarks = await getBookmarks();
 
-    final encoded = bookmarks.map(jsonEncode).toList();
+      update(bookmarks);
 
-    await prefs.setStringList(_bookmarksKey, encoded);
+      final encoded = bookmarks.map(jsonEncode).toList();
+
+      await prefs.setStringList(_bookmarksKey, encoded);
+    });
+
+    _bookmarkQueue = operation.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {},
+    );
+
+    return operation;
   }
 }

@@ -22,23 +22,61 @@ class QuranPartitionState {
 class QuranPartitionCubit extends Cubit<QuranPartitionState> {
   final QuranPartitionLocalData _localData;
 
-  QuranPartitionCubit(this._localData) : super(const QuranPartitionState());
+  bool _isLoading = false;
+
+  QuranPartitionCubit(this._localData)
+      : super(const QuranPartitionState());
 
   Future<void> loadPartitions() async {
-    emit(const QuranPartitionState(isLoading: true));
+    if (_isLoading || isClosed) return;
+
+    _isLoading = true;
+
+    emit(
+      const QuranPartitionState(
+        isLoading: true,
+      ),
+    );
 
     try {
-      final juzs = await _localData.loadJuzs();
-      final quarters = await _localData.loadQuarters();
-      final pages = await _localData.loadPages();
+      final results = await Future.wait([
+        _localData.loadJuzs(),
+        _localData.loadQuarters(),
+        _localData.loadPages(),
+      ]);
+
+      if (isClosed) return;
+
+      final juzs = results[0]
+        ..sort((a, b) => a.index.compareTo(b.index));
+
+      final quarters = results[1]
+        ..sort((a, b) => a.index.compareTo(b.index));
+
+      final pages = results[2]
+        ..sort((a, b) => a.index.compareTo(b.index));
 
       final hizbs = quarters
           .where((quarter) => (quarter.index - 1) % 4 == 0)
           .toList();
 
-      emit(QuranPartitionState(juzs: juzs, hizbs: hizbs, pages: pages));
-    } catch (e) {
-      emit(QuranPartitionState(error: e.toString()));
+      emit(
+        QuranPartitionState(
+          juzs: juzs,
+          hizbs: hizbs,
+          pages: pages,
+        ),
+      );
+    } catch (error) {
+      if (isClosed) return;
+
+      emit(
+        QuranPartitionState(
+          error: error.toString(),
+        ),
+      );
+    } finally {
+      _isLoading = false;
     }
   }
 }
